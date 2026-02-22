@@ -415,10 +415,14 @@ class VantagePlatform {
 			this.items.forEach(function (accessory) {
 				if (accessory.address == vid) {
 					this.log(sprintf("blindStatusChange (VID=%s, Name=%s, Pos:%d)", vid, accessory.name, value));
-					accessory.pos = parseInt(value);
+					accessory.currentPos = parseInt(value);
 					if (accessory.blindService !== undefined) {
-						/* Is it ready? */
-						accessory.blindService.getCharacteristic(Characteristic.CurrentPosition).getValue(null, accessory.pos);
+						accessory.blindService.getCharacteristic(Characteristic.CurrentPosition).updateValue(accessory.currentPos);
+						// Reason: when current position reaches target, signal motion complete
+						if (accessory.currentPos === accessory.targetPos) {
+							accessory.posState = 2; // STOPPED
+							accessory.blindService.getCharacteristic(Characteristic.PositionState).updateValue(accessory.posState);
+						}
 					}
 				}
 			}.bind(this));
@@ -910,7 +914,8 @@ class VantageBlind {
 		this.parent = parent;
 		this.address = vid;
 		this.log = log;
-		this.pos = 100;
+		this.currentPos = 100;
+		this.targetPos = 100;
 		this.type = type;
 		this.posState = 2; //decreasing=0, increasing=1, stopped=2
 	}
@@ -924,23 +929,31 @@ class VantageBlind {
 
 		this.blindService = new Service.WindowCovering(this.name);
 
-		//console.log(this.lightBulbService); //here
 		this.blindService.getCharacteristic(Characteristic.CurrentPosition)
 			.on('get', (callback) => {
-				this.log.debug(sprintf("getPos %s = %s", this.address, this.pos));
-				callback(null, this.pos);
+				this.log.debug(sprintf("getPos %s = %s", this.address, this.currentPos));
+				callback(null, this.currentPos);
 			});
 
 		this.blindService.getCharacteristic(Characteristic.TargetPosition)
 			.on('set', (pos, callback) => {
-				this.log.debug(sprintf("setPos %s = %s", this.address, pos));
-				this.pos = pos
-				this.parent.infusion.setBlindPos(this.address, this.pos);
+				this.log.debug(sprintf("setTargetPos %s = %s", this.address, pos));
+				this.targetPos = parseInt(pos);
+				// Reason: HomeKit needs PositionState to reflect motion direction
+				if (this.targetPos > this.currentPos) {
+					this.posState = 1; // INCREASING
+				} else if (this.targetPos < this.currentPos) {
+					this.posState = 0; // DECREASING
+				} else {
+					this.posState = 2; // STOPPED
+				}
+				this.blindService.getCharacteristic(Characteristic.PositionState).updateValue(this.posState);
+				this.parent.infusion.setBlindPos(this.address, this.targetPos);
 				callback(null);
 			})
 			.on('get', (callback) => {
-				this.log.debug(sprintf("geTargetPos %s = %s", this.address, this.pos));
-				callback(null, this.pos);
+				this.log.debug(sprintf("getTargetPos %s = %s", this.address, this.targetPos));
+				callback(null, this.targetPos);
 			});
 
 		this.blindService.getCharacteristic(Characteristic.PositionState)
